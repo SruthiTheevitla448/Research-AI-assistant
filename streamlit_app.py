@@ -11,19 +11,24 @@ from langchain.prompts import PromptTemplate
 from utils.prompts import RAG_PROMPT
 from utils.llm import llm
 
-# ---------------- PAGE CONFIG ----------------
+
+# =========================
+# PAGE CONFIG
+# =========================
+
 st.set_page_config(
-    page_title="HR RAG Assistant",
+    page_title="Research RAG Assistant",
     page_icon="🤖",
     layout="wide"
 )
 
-# ---------------- CUSTOM CSS ----------------
+# =========================
+# CUSTOM CSS
+# =========================
+
 st.markdown(
     """
     <style>
-
-   
 
     .main-title {
         text-align: center;
@@ -40,14 +45,6 @@ st.markdown(
         font-size: 18px;
     }
 
-    section[data-testid="stSidebar"] {
-        background-color: #111827;
-    }
-
-    section[data-testid="stSidebar"] * {
-        color: white;
-    }
-
     .stChatMessage {
         border-radius: 12px;
         padding: 10px;
@@ -62,29 +59,39 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-# ---------------- HEADER ----------------
+
+# =========================
+# HEADER
+# =========================
+
 st.markdown(
     '<div class="main-title">🤖 Research RAG Assistant</div>',
     unsafe_allow_html=True
 )
 
 st.markdown(
-    '<div class="sub-title">Ask questions about Yoga, its origin, meditation, its benefits in physical and mental health </div>',
+    '<div class="sub-title">'
+    'Ask questions about Yoga, meditation, physical and mental health'
+    '</div>',
     unsafe_allow_html=True
 )
 
-# ---------------- SIDEBAR ----------------
+
+# =========================
+# SIDEBAR
+# =========================
+
 with st.sidebar:
 
     st.header("📌 About")
 
     st.write(
         """
-        This Research Assistant uses:
+        This assistant uses:
         - LangChain
-        - FAISS Vector DB
+        - FAISS
         - HuggingFace Embeddings
-        - LLM-based Question Answering
+        - Retrieval Augmented Generation (RAG)
         """
     )
 
@@ -92,12 +99,13 @@ with st.sidebar:
 
     st.markdown(
         """
-        - What is Yoga?
-        - How does yoga evolve?
-        - How does yoga help in anxiety?
-        - Does meditation help in calming the mind and body?
+        - What is yoga?
+        - How did yoga evolve?
+        - How does yoga help mental health?
+        - What are benefits of meditation?
         """
     )
+
 
 # ---------------- LOAD VECTORSTORE ----------------
 @st.cache_resource
@@ -118,18 +126,48 @@ def load_vectorstore():
 
 vectorstore = load_vectorstore()
 
-# ---------------- RETRIEVER ----------------
+
+# =========================
+# LOAD DATABASE
+# =========================
+
+try:
+
+    vectorstore = load_vectorstore()
+
+except Exception as e:
+
+    st.error(f"Failed to load vector database: {e}")
+    st.stop()
+
+
+# =========================
+# RETRIEVER
+# =========================
+
 retriever = vectorstore.as_retriever(
-    search_kwargs={"k": 3}
+    search_type="mmr",
+    search_kwargs={
+        "k": 4,
+        "fetch_k": 20
+    }
 )
 
-# ---------------- PROMPT ----------------
+
+# =========================
+# PROMPT
+# =========================
+
 prompt = PromptTemplate(
     template=RAG_PROMPT,
-    input_variables=["question"]
+    input_variables=["context", "question"]
 )
 
-# ---------------- QA CHAIN ----------------
+
+# =========================
+# QA CHAIN
+# =========================
+
 qa_chain = RetrievalQA.from_chain_type(
     llm=llm,
     retriever=retriever,
@@ -140,31 +178,62 @@ qa_chain = RetrievalQA.from_chain_type(
     return_source_documents=True
 )
 
-# ---------------- SESSION STATE ----------------
+
+# =========================
+# SESSION STATE
+# =========================
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-# ---------------- DISPLAY CHAT HISTORY ----------------
+
+# =========================
+# DISPLAY CHAT HISTORY
+# =========================
+
 for message in st.session_state.messages:
 
     with st.chat_message(message["role"]):
 
         st.markdown(message["content"])
 
-        if message["role"] == "assistant" and "sources" in message:
+        if (
+            message["role"] == "assistant"
+            and message.get("sources")
+        ):
 
             with st.expander("📄 Source Documents"):
 
                 for i, doc in enumerate(message["sources"]):
 
                     st.markdown(f"### Source {i + 1}")
-                    st.write(doc.page_content[:1000])
 
-# ---------------- CHAT INPUT ----------------
-question = st.chat_input("Ask your Research question...")
+                    source = doc.metadata.get(
+                        "source",
+                        "Unknown"
+                    )
 
-# ---------------- PROCESS QUESTION ----------------
-if question:
+                    st.caption(f"Source: {source}")
+
+                    st.write(
+                        doc.page_content[:500] + "..."
+                    )
+
+
+# =========================
+# CHAT INPUT
+# =========================
+
+question = st.chat_input(
+    "Ask your research question..."
+)
+
+
+# =========================
+# PROCESS QUESTION
+# =========================
+
+if question and question.strip():
 
     # Save user message
     st.session_state.messages.append({
@@ -174,6 +243,7 @@ if question:
 
     # Display user message
     with st.chat_message("user"):
+
         st.markdown(question)
 
     # Assistant response
@@ -181,29 +251,66 @@ if question:
 
         with st.spinner("Thinking..."):
 
-            response = qa_chain.invoke(question)
+            try:
 
-            answer = response["result"]
-             # Check if no relevant information was found
-            if "I could not find relevant information" in answer:
-                  sources = []
-            else:
-                  sources = response["source_documents"]
+                response = qa_chain.invoke({
+                    "query": question
+                })
 
-            st.markdown(answer)
-            if sources:
+                answer = response["result"]
 
-             with st.expander("📄 Source Documents"):
+                # Handle no-answer case
+                if (
+                    "I could not find relevant information"
+                    in answer
+                ):
 
-                for i, doc in enumerate(sources):
+                    sources = []
 
-                    st.markdown(f"### Source {i + 1}")
-                    st.write(doc.page_content[:1000])
+                else:
 
-    # Save assistant response
-    st.session_state.messages.append({
-        "role": "assistant",
-        "content": answer,
-        "sources": sources
-    })
+                    sources = response[
+                        "source_documents"
+                    ]
 
+                st.markdown(answer)
+
+                # Display sources
+                if sources:
+
+                    with st.expander(
+                        "📄 Source Documents"
+                    ):
+
+                        for i, doc in enumerate(sources):
+
+                            st.markdown(
+                                f"### Source {i + 1}"
+                            )
+
+                            source = doc.metadata.get(
+                                "source",
+                                "Unknown"
+                            )
+
+                            st.caption(
+                                f"Source: {source}"
+                            )
+
+                            st.write(
+                                doc.page_content[:500]
+                                + "..."
+                            )
+
+                # Save assistant response
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": answer,
+                    "sources": sources
+                })
+
+            except Exception as e:
+
+                st.error(
+                    f"Error generating answer: {e}"
+                )
